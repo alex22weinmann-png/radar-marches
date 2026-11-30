@@ -1,5 +1,5 @@
 // Demain : les choses à faire demain, sans oublier et sans reporter.
-// Données enregistrées sur l'appareil (localStorage).
+// Données enregistrées sur l'appareil (localStorage) et synchronisées entre appareils via un Gist GitHub secret.
 // Rappels : ntfy programmé (appli fermée), notifications du navigateur (appli ouverte), export .ics.
 "use strict";
 
@@ -34,6 +34,7 @@ function fresh() {
     sections: [{ id: uid(), name: "Cours" }, { id: uid(), name: "Projets perso" }],
     settings: { ntfyTopic: "", morning: { on: true, time: "07:30" }, evening: { on: true, time: "20:00" } },
     recaps: {},
+    deleted: {},  // traces des éléments supprimés, pour que la suppression se propage aux autres appareils
   };
 }
 function load() {
@@ -43,14 +44,41 @@ function load() {
   const d = fresh();
   s.settings = Object.assign({}, d.settings, s.settings);
   s.recaps = s.recaps || {};
-  s.sections = (s.sections || []).map(x => ({ id: x.id, name: x.name }));
+  s.deleted = s.deleted || {};
+  s.sections = (s.sections || []).map(x => ({ id: x.id, name: x.name, updated: x.updated }));
   s.tasks.forEach(t => { if (t.priority > 2) t.priority = 2; });  // ancienne échelle 0-3
   return s;
 }
 const state = load();
 let tab = null;
 let filter = null;  // id de section affichée, ou null pour tout
-function save() { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { toast("Impossible d'enregistrer sur cet appareil"); } }
+
+// Chaque élément (tâche, section, récap, réglages) porte l'heure de sa dernière modification :
+// à la synchronisation, la version la plus récente gagne, élément par élément.
+let snap = {};
+function items(s) {
+  const out = [["settings", s.settings]];
+  s.tasks.forEach(x => out.push(["t:" + x.id, x]));
+  s.sections.forEach(x => out.push(["s:" + x.id, x]));
+  for (const [id, x] of Object.entries(s.recaps)) out.push(["r:" + id, x]);
+  return out;
+}
+const body = x => { const { updated, ...rest } = x; return JSON.stringify(rest); };
+function resetSnap() { snap = {}; for (const [k, x] of items(state)) snap[k] = body(x); }
+function stamp() {
+  const now = Date.now(), seen = {};
+  let moved = false;
+  for (const [k, x] of items(state)) { seen[k] = body(x); if (snap[k] !== seen[k]) { x.updated = now; moved = true; } }
+  for (const k of Object.keys(snap)) if (!(k in seen)) { state.deleted[k] = now; moved = true; }
+  snap = seen;
+  return moved;
+}
+resetSnap();
+function save() {
+  const moved = stamp();
+  try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { toast("Impossible d'enregistrer sur cet appareil"); }
+  if (moved && cloud.token && !cloud.busy) pushSoon();
+}
 const section = id => state.sections.find(s => s.id === id);
 
 // Les tâches cochées des jours passés disparaissent. Celles qui ne sont pas faites restent, en retard.
@@ -113,14 +141,16 @@ async function ntfyDelete(n) {
   try { await fetch(`https://ntfy.sh/${encodeURIComponent(n.topic)}/${n.seq}`, { method: "DELETE" }); } catch (e) {}
 }
 // holder = objet qui garde la trace de la notification programmée ; msg = null pour annuler.
+// L'identifiant ntfy est le même sur tous les appareils pour une tâche ou un récap donné : si deux appareils
+// programment le même rappel, le second remplace le premier chez ntfy, il n'y a donc jamais de doublon.
 async function ntfyPlan(holder, baseId, msg) {
   const topic = state.settings.ntfyTopic;
   const key = topic && msg ? [topic, msg.when, msg.title, msg.message, msg.priority].join("|") : "";
   if ((holder.ntfy ? holder.ntfy.key : "") === key && !holder.ntfyPending) return;
-  if (holder.ntfy) { const old = holder.ntfy; delete holder.ntfy; ntfyDelete(old); }
+  const seq = baseId.replace(/[^-_A-Za-z0-9]/g, "").slice(0, 64);
+  if (holder.ntfy) { const old = holder.ntfy; delete holder.ntfy; if (!key || old.seq !== seq || old.topic !== topic) ntfyDelete(old); }
   holder.ntfyPending = false;
   if (key) {
-    const seq = `${baseId}-${Date.now().toString(36)}`.replace(/[^-_A-Za-z0-9]/g, "").slice(0, 64);
     try {
       const r = await fetch("https://ntfy.sh/", {
         method: "POST",
@@ -145,6 +175,8 @@ let syncTimer = null;
 function syncAll() {
   clearTimeout(syncTimer);
   syncTimer = setTimeout(async () => {
+    // D'abord récupérer les changements des autres appareils, pour ne pas programmer de rappels périmés.
+    if (cloud.token) await cloudSync();
     await Promise.all(state.tasks.map(t => ntfyPlan(t, t.id, taskMsg(t))));
     const plans = recapPlans();
     const wanted = new Set(plans.map(p => p.id));
@@ -188,6 +220,139 @@ async function notify(title, body) {
   }
   toast(title);
   return false;
+}
+
+/* ---------- Synchronisation entre appareils (Gist GitHub secret) ---------- */
+// Toutes les données tiennent dans un fichier demain.json, rangé dans un Gist secret du compte GitHub d'Alex.
+// Chaque appareil s'y connecte avec la même clé (jeton GitHub limité aux Gists). Un widget Scriptable pourra lire ce fichier.
+const CLOUD_KEY = "demain.sync";
+const GIST_FILE = "demain.json";
+const cloud = (() => { try { return Object.assign({ token: "", gist: "" }, JSON.parse(localStorage.getItem(CLOUD_KEY))); } catch (e) { return { token: "", gist: "" }; } })();
+cloud.status = "";
+function saveCloud() { try { localStorage.setItem(CLOUD_KEY, JSON.stringify({ token: cloud.token, gist: cloud.gist })); } catch (e) {} }
+
+async function gh(path, opts = {}) {
+  const r = await fetch("https://api.github.com" + path, Object.assign({ cache: "no-store" }, opts, {
+    headers: { Authorization: "Bearer " + cloud.token, Accept: "application/vnd.github+json", "Content-Type": "application/json" } }));
+  if (r.status === 401) throw new Error("cle");
+  if (!r.ok) throw new Error("http " + r.status);
+  return r.json();
+}
+const payload = () => ({ app: "demain", v: 1, settings: state.settings, sections: state.sections, tasks: state.tasks, recaps: state.recaps, deleted: state.deleted });
+// Écriture stable (clés triées) pour savoir si le fichier en ligne est déjà à jour.
+const canon = v => Array.isArray(v) ? "[" + v.map(canon).join(",") + "]"
+  : v && typeof v === "object" ? "{" + Object.keys(v).sort().filter(k => v[k] !== undefined).map(k => JSON.stringify(k) + ":" + canon(v[k])).join(",") + "}"
+  : JSON.stringify(v === undefined ? null : v);
+
+async function findGist() {
+  if (cloud.gist) return cloud.gist;
+  for (let page = 1; page <= 5; page++) {
+    const list = await gh(`/gists?per_page=100&page=${page}`);
+    const g = list.find(x => x.files && x.files[GIST_FILE]);
+    if (g) { cloud.gist = g.id; saveCloud(); return g.id; }
+    if (list.length < 100) break;
+  }
+  const g = await gh("/gists", { method: "POST", body: JSON.stringify({ description: "Demain : mes tâches (ne pas supprimer)", public: false,
+    files: { [GIST_FILE]: { content: JSON.stringify(payload()) } } }) });
+  cloud.gist = g.id; saveCloud();
+  return g.id;
+}
+
+// Remplace le contenu d'un objet sans changer sa référence (une tâche ouverte dans le panneau reste la bonne).
+function overwrite(x, r) { for (const k of Object.keys(x)) if (!(k in r)) delete x[k]; Object.assign(x, r); }
+const newer = (r, x) => (r.updated || 0) > (x.updated || 0);
+
+function mergeIn(remote) {
+  const del = Object.assign({}, remote.deleted || {});
+  for (const [k, v] of Object.entries(state.deleted)) del[k] = Math.max(v, del[k] || 0);
+  const old = Date.now() - 30 * 864e5;
+  for (const k of Object.keys(del)) if (del[k] < old) delete del[k];
+  const alive = (k, x) => !(del[k] >= (x.updated || 0));
+  const list = (mine, theirs, p) => {
+    const rm = new Map((theirs || []).map(x => [x.id, x]));
+    const out = [];
+    for (const x of mine) { const r = rm.get(x.id); if (r && newer(r, x)) overwrite(x, r); rm.delete(x.id); if (alive(p + x.id, x)) out.push(x); }
+    for (const r of rm.values()) if (r && r.id && alive(p + r.id, r)) out.push(r);
+    return out;
+  };
+  state.tasks = list(state.tasks, remote.tasks, "t:");
+  state.sections = list(state.sections, remote.sections, "s:");
+  const rec = remote.recaps || {};
+  for (const [id, r] of Object.entries(rec)) { const x = state.recaps[id]; if (!x) state.recaps[id] = r; else if (newer(r, x)) overwrite(x, r); }
+  for (const [id, x] of Object.entries(state.recaps)) if (!alive("r:" + id, x)) delete state.recaps[id];
+  if (remote.settings && (newer(remote.settings, state.settings) || !state.settings.updated)) overwrite(state.settings, Object.assign({}, fresh().settings, remote.settings));
+  state.deleted = del;
+  resetSnap();
+  // Deux appareils peuvent avoir créé chacun une section du même nom : on n'en garde qu'une.
+  const byName = new Map();
+  state.sections = state.sections.filter(sec => {
+    const k = sec.name.trim().toLowerCase(), keep = byName.get(k);
+    if (!keep) { byName.set(k, sec); return true; }
+    state.tasks.forEach(t => { if (t.section === sec.id) t.section = keep.id; });
+    return false;
+  });
+}
+
+let pushTimer = null;
+function pushSoon() { clearTimeout(pushTimer); pushTimer = setTimeout(cloudSync, 1500); }
+
+// Récupère la version en ligne, la fusionne avec celle de l'appareil, puis renvoie le résultat s'il a changé.
+async function cloudSync() {
+  if (!cloud.token) return false;
+  if (cloud.busy) { cloud.again = true; return cloud.busy; }
+  clearTimeout(pushTimer);
+  cloud.busy = (async () => {
+    try {
+      const id = await findGist();
+      const g = await gh(`/gists/${id}`);
+      const f = g.files && g.files[GIST_FILE];
+      let remote = {};
+      if (f) remote = JSON.parse(f.truncated ? await (await fetch(f.raw_url, { cache: "no-store" })).text() : f.content || "{}");
+      const before = canon(payload());
+      mergeIn(remote);
+      cleanup();
+      save();
+      if (canon(payload()) !== before) { render(); scheduleLocal(); }
+      if (canon(payload()) !== canon(remote)) await gh(`/gists/${id}`, { method: "PATCH", body: JSON.stringify({ files: { [GIST_FILE]: { content: JSON.stringify(payload()) } } }) });
+      cloud.status = "ok";
+      cloud.last = Date.now();
+    } catch (e) {
+      if (e.message === "http 404" && cloud.gist) { cloud.gist = ""; saveCloud(); }  // Gist supprimé : on en recrée un au prochain essai
+      cloud.status = e.message === "cle" ? "cle" : navigator.onLine ? "erreur" : "horsligne";
+    }
+    renderCloud();
+    return cloud.status === "ok";
+  })();
+  const ok = await cloud.busy;
+  cloud.busy = null;
+  if (cloud.again) { cloud.again = false; return cloudSync(); }
+  return ok;
+}
+
+function renderCloud() {
+  const box = $("#cloud");
+  if (!box) return;
+  const on = !!cloud.token;
+  $("#cloud-off").hidden = on;
+  $("#cloud-on").hidden = !on;
+  const st = $("#cloud-status");
+  const hhmm = d => pad(d.getHours()) + " h " + pad(d.getMinutes());
+  st.textContent = !on ? "" : cloud.status === "cle" ? "La clé est refusée par GitHub. Déconnecte cet appareil et colle une nouvelle clé."
+    : cloud.status === "horsligne" ? "Pas de connexion : tes changements seront envoyés au retour du réseau."
+    : cloud.status === "erreur" ? "Synchronisation impossible pour l'instant, nouvel essai dans une minute."
+    : cloud.last ? "Synchronisé à " + hhmm(new Date(cloud.last)) + "." : "Synchronisation…";
+  st.classList.toggle("hot", ["cle", "erreur"].includes(cloud.status));
+}
+
+async function connectCloud(token) {
+  cloud.token = token.trim().replace(/^.*[#&]cle=/, "");
+  cloud.gist = "";
+  saveCloud();
+  renderCloud();
+  const ok = await cloudSync();
+  if (cloud.status === "cle") { cloud.token = ""; saveCloud(); renderCloud(); toast("Cette clé ne marche pas : vérifie qu'elle est complète"); return; }
+  toast(ok ? "Synchronisation activée sur cet appareil" : "Clé enregistrée, synchronisation au retour du réseau");
+  syncAll();
 }
 
 function changed() { save(); render(); syncAll(); }
@@ -470,7 +635,26 @@ $("#open-settings").addEventListener("click", () => {
     $(`#${kind}-time`).value = state.settings[kind].time;
   }
   $("#ntfy-topic").value = state.settings.ntfyTopic || "";
+  renderCloud();
   openPanel("#settings-panel");
+});
+
+$("#cloud-form").addEventListener("submit", e => {
+  e.preventDefault();
+  const v = e.target.elements.token.value.trim();
+  if (!v) { e.target.elements.token.focus(); return; }
+  e.target.elements.token.value = "";
+  connectCloud(v);
+});
+$("#cloud-now").addEventListener("click", () => { cloud.status = ""; cloud.last = 0; renderCloud(); syncAll(); });
+$("#cloud-link").addEventListener("click", async () => {
+  const link = APP_URL + "#cle=" + encodeURIComponent(cloud.token);
+  try { await navigator.clipboard.writeText(link); toast("Lien copié : envoie-le-toi et ouvre-le sur l'autre appareil"); }
+  catch (e) { prompt("Copie ce lien et ouvre-le sur l'autre appareil :", link); }
+});
+$("#cloud-off-btn").addEventListener("click", () => {
+  if (!confirm("Arrêter la synchronisation sur cet appareil ? Tes tâches restent ici et en ligne.")) return;
+  cloud.token = ""; cloud.gist = ""; cloud.status = ""; saveCloud(); renderCloud();
 });
 
 /* ---------- Navigation ---------- */
@@ -500,7 +684,16 @@ render();
 syncAll();
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") refresh(); });
 window.addEventListener("online", syncAll);
-window.addEventListener("storage", e => { if (e.key === KEY) { Object.assign(state, load()); render(); scheduleLocal(); } });
-setInterval(() => { if (today() !== lastDay) refresh(); }, 60000);
+window.addEventListener("storage", e => { if (e.key === KEY) { Object.assign(state, load()); resetSnap(); render(); scheduleLocal(); } });
+setInterval(() => {
+  if (today() !== lastDay) refresh();
+  else if (cloud.token && document.visibilityState === "visible") syncAll();  // voir les changements des autres appareils
+}, 60000);
+// Lien de connexion envoyé depuis un autre appareil : …/demain/#cle=…
+if (/[#&]cle=/.test(location.hash)) {
+  const token = decodeURIComponent(location.hash.replace(/^.*[#&]cle=([^&]*).*$/, "$1"));
+  history.replaceState(null, "", location.pathname + location.search);
+  connectCloud(token);
+}
 
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});

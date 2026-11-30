@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Demain</title>
+<meta name="description" content="Les choses à faire demain, sans oublier et sans reporter.">
+<meta name="theme-color" content="#F6F5F1" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#111111" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Demain">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="app">
+  <header class="top">
+    <nav class="days" id="days" aria-label="Jour">
+      <button type="button" data-day="today">Aujourd'hui</button>
+      <button type="button" data-day="tomorrow">Demain</button>
+    </nav>
+    <button type="button" class="txt" id="open-settings">Réglages</button>
+  </header>
+
+  <section class="hero">
+    <p class="date" id="date"></p>
+    <div class="hero-row">
+      <h1 id="title">Demain, je dois</h1>
+      <p class="score" id="score" aria-label="Avancement"></p>
+    </div>
+    <div class="bar" aria-hidden="true"><i id="bar"></i></div>
+  </section>
+
+  <nav class="filters" id="filters" aria-label="Sections"></nav>
+
+  <form class="add" id="add" autocomplete="off">
+    <div class="add-line">
+      <span class="add-plus" aria-hidden="true"></span>
+      <input id="add-input" placeholder="Ajouter une tâche" aria-label="Nouvelle tâche" enterkeyhint="done">
+    </div>
+    <div class="add-opts">
+      <div class="pick" id="add-prio" aria-label="Importance">
+        <button type="button" data-v="0">Normal</button>
+        <button type="button" data-v="1">Important</button>
+        <button type="button" data-v="2">Urgent</button>
+      </div>
+      <label class="add-time">Rappel <input type="time" id="add-time" aria-label="Heure du rappel"></label>
+      <button type="submit" class="go">Ajouter</button>
+    </div>
+  </form>
+
+  <div id="nudge"></div>
+  <main id="list" aria-live="polite"></main>
+</div>
+
+<!-- Panneau : modifier une tâche -->
+<div class="panel-wrap" id="task-panel" hidden>
+  <div class="scrim" data-close></div>
+  <form class="panel" id="task-form" autocomplete="off">
+    <div class="panel-top">
+      <span class="kicker">Modifier</span>
+      <button type="button" class="txt" data-close>Fermer</button>
+    </div>
+    <input class="in-title" name="title" placeholder="Tâche" required aria-label="Titre">
+    <textarea class="in-note" name="note" rows="2" placeholder="Détails (facultatif)" aria-label="Détails"></textarea>
+
+    <p class="label">Importance</p>
+    <div class="pick" id="f-prio">
+      <button type="button" data-v="0">Normal</button>
+      <button type="button" data-v="1">Important</button>
+      <button type="button" data-v="2">Urgent</button>
+    </div>
+
+    <p class="label">Rappel</p>
+    <div class="line">
+      <input type="time" name="remind" class="in-time" aria-label="Heure du rappel">
+      <button type="button" class="txt muted" id="clear-remind">Aucun rappel</button>
+    </div>
+
+    <div id="f-section-wrap">
+      <p class="label">Section</p>
+      <div class="pick wrap" id="f-section"></div>
+    </div>
+
+    <div class="panel-actions">
+      <button type="submit" class="go">Enregistrer</button>
+      <button type="button" class="txt danger" id="delete-task">Supprimer</button>
+    </div>
+  </form>
+</div>
+
+<!-- Panneau : réglages -->
+<div class="panel-wrap" id="settings-panel" hidden>
+  <div class="scrim" data-close></div>
+  <div class="panel">
+    <div class="panel-top">
+      <span class="kicker">Réglages</span>
+      <button type="button" class="txt" data-close>Fermer</button>
+    </div>
+
+    <h2>Sections</h2>
+    <p class="help">Facultatives. Sans section, tout est trié par importance.</p>
+    <div id="sections-list"></div>
+    <form class="line add-sec" id="add-section" autocomplete="off">
+      <input class="in-line" name="secname" placeholder="Nouvelle section" maxlength="24" aria-label="Nouvelle section">
+      <button type="submit" class="txt strong">Ajouter</button>
+    </form>
+
+    <h2>Pour ne rien oublier</h2>
+    <label class="opt">
+      <span><b>Récap du matin</b><small>La liste de ta journée, au réveil.</small></span>
+      <input type="time" class="in-time" id="morning-time">
+      <input type="checkbox" class="toggle" id="morning-on" aria-label="Activer le récap du matin">
+    </label>
+    <label class="opt">
+      <span><b>Bilan du soir</b><small>Ce qu'il te reste à faire, s'il reste quelque chose.</small></span>
+      <input type="time" class="in-time" id="evening-time">
+      <input type="checkbox" class="toggle" id="evening-on" aria-label="Activer le bilan du soir">
+    </label>
+
+    <h2>Notifications</h2>
+    <label class="field">
+      <span>Sujet ntfy <small>(rappels même appli fermée)</small></span>
+      <input class="in-line" id="ntfy-topic" placeholder="ex. demain-7k2p9xq" spellcheck="false" autocapitalize="off">
+    </label>
+    <p class="help">Installe l'appli ntfy (iPhone, Android ou PC) et abonne-toi à ce sujet. Le texte des rappels passe par ntfy.sh : choisis un sujet difficile à deviner.</p>
+    <div class="line">
+      <button type="button" class="txt strong" id="ntfy-test">Envoyer un test</button>
+      <button type="button" class="txt strong" id="ask-notif">Notifications du navigateur</button>
+    </div>
+    <div class="line">
+      <button type="button" class="txt strong" id="export-ics">Exporter les rappels de demain (.ics)</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status" hidden></div>
+
+<script src="app.js"></script>
+</body>
+</html>

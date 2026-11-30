@@ -72,6 +72,19 @@ const remindAt = t => at(t.date, t.remind);
 const openOn = date => state.tasks.filter(x => !x.done && (x.date === date || (date === today() && x.date < date)));
 const byPriority = (a, b) => b.priority - a.priority || (a.remind || "99").localeCompare(b.remind || "99") || a.created - b.created;
 
+// Liste des tâches pour une notification : une par ligne, l'heure du rappel devant, les urgentes marquées.
+function taskLines(list, max = 8) {
+  return list.slice(0, max).map(t => "• " + (t.remind ? t.remind.replace(":", " h ") + " · " : "") + (t.priority === 2 ? "‼ " : "") + t.title).join("\n")
+    + (list.length > max ? `\n… et ${list.length - max} de plus` : "");
+}
+// Ce qu'il reste à faire aujourd'hui, prêt à envoyer en notification.
+function todayDigest() {
+  const list = openOn(today()).sort(byPriority);
+  return list.length
+    ? { title: `Aujourd'hui : ${plural(list.length, "tâche")} à faire`, message: taskLines(list) }
+    : { title: "Aujourd'hui : rien à faire", message: "Tout est fait. Ajoute tes tâches dans Demain." };
+}
+
 /* ---------- Récap du matin / bilan du soir ---------- */
 // Chaque récap porte sur un jour précis ; on prévoit celui d'aujourd'hui s'il est encore à venir, sinon celui de demain.
 function recapPlans() {
@@ -83,11 +96,10 @@ function recapPlans() {
       const when = at(date, cfg.time);
       if (when < Date.now() + 15000) continue;
       const list = openOn(date).sort(byPriority);
-      const titles = list.slice(0, 6).map(t => (t.priority === 2 ? "‼ " : "– ") + t.title).join("\n") + (list.length > 6 ? `\n… et ${list.length - 6} autre(s)` : "");
       plans.push({
         id: `${kind}-${date}`, when, kind,
-        title: list.length ? (kind === "morning" ? `Aujourd'hui, tu dois : ${plural(list.length, "tâche")}` : `Il te reste ${plural(list.length, "tâche")}`) : "",
-        message: titles,
+        title: list.length ? (kind === "morning" ? `Aujourd'hui : ${plural(list.length, "tâche")} à faire` : `Ce soir, il te reste ${plural(list.length, "tâche")}`) : "",
+        message: taskLines(list),
         priority: list.some(t => t.priority === 2) ? 4 : 3,
       });
       break;
@@ -413,7 +425,8 @@ $("#ask-notif").addEventListener("click", async () => {
     return;
   }
   if (Notification.permission === "granted") {
-    const ok = await notify("Demain", "Les notifications marchent sur cet appareil.");
+    const d = todayDigest();
+    const ok = await notify(d.title, d.message);
     if (ok) setTimeout(() => toast("Rien vu ? Vérifie les notifications de Windows pour Chrome ou Edge, et le mode Ne pas déranger"), 1500);
   }
 });
@@ -428,7 +441,7 @@ $("#ntfy-test").addEventListener("click", async () => {
   const topic = state.settings.ntfyTopic;
   if (!topic) { toast("Indique d'abord un sujet ntfy"); $("#ntfy-topic").focus(); return; }
   try {
-    const r = await fetch("https://ntfy.sh/", { method: "POST", body: JSON.stringify({ topic, title: "Demain", message: "Les rappels fonctionnent.", tags: ["white_check_mark"], click: APP_URL }) });
+    const r = await fetch("https://ntfy.sh/", { method: "POST", body: JSON.stringify(Object.assign({ topic, tags: ["memo"], click: APP_URL }, todayDigest())) });
     toast(r.ok ? "Test envoyé" : "ntfy a refusé l'envoi (" + r.status + ")");
   } catch (e) { toast("Pas de connexion à ntfy.sh"); }
 });

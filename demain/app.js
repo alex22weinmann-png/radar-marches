@@ -155,11 +155,11 @@ function scheduleLocal() {
   const jobs = [];
   for (const t of state.tasks) {
     const m = taskMsg(t) || (!t.done && remindAt(t) && now - remindAt(t) < 30 * 60000 ? { when: remindAt(t), title: t.title, message: t.note || "À faire maintenant" } : null);
-    if (m && !t.notified && !t.ntfy) jobs.push([m, () => { t.notified = true; save(); }]);
+    if (m && !t.notified) jobs.push([m, () => { t.notified = true; save(); }]);
   }
   for (const p of recapPlans()) {
     const holder = state.recaps[p.id];
-    if (p.title && !(holder && (holder.ntfy || holder.fired))) jobs.push([p, () => { state.recaps[p.id] = Object.assign(holder || {}, { fired: true }); save(); }]);
+    if (p.title && !(holder && holder.fired)) jobs.push([p, () => { state.recaps[p.id] = Object.assign(holder || {}, { fired: true }); save(); }]);
   }
   for (const [m, mark] of jobs) {
     const delay = Math.max(0, m.when - now);
@@ -170,11 +170,12 @@ async function notify(title, body) {
   if ("Notification" in window && Notification.permission === "granted") {
     try {
       const reg = await navigator.serviceWorker?.getRegistration();
-      if (reg) { reg.showNotification(title, { body, icon: "icons/icon-192.png", requireInteraction: true }); return; }
-      new Notification(title, { body }); return;
+      if (reg) { await reg.showNotification(title, { body, icon: "icons/icon-192.png", requireInteraction: true }); return true; }
+      new Notification(title, { body, icon: "icons/icon-192.png" }); return true;
     } catch (e) {}
   }
   toast(title);
+  return false;
 }
 
 function changed() { save(); render(); syncAll(); }
@@ -401,10 +402,21 @@ function renderNotifBtn() {
   const b = $("#ask-notif");
   if (!("Notification" in window)) { b.hidden = true; return; }
   const p = Notification.permission;
-  b.textContent = p === "granted" ? "Notifications du navigateur : activées" : p === "denied" ? "Notifications du navigateur : bloquées" : "Activer les notifications du navigateur";
-  b.disabled = p !== "default";
+  b.textContent = p === "granted" ? "Tester une notification sur cet appareil" : p === "denied" ? "Notifications bloquées : comment les débloquer" : "Activer les notifications sur cet appareil";
 }
-$("#ask-notif").addEventListener("click", async () => { await Notification.requestPermission(); renderNotifBtn(); scheduleLocal(); });
+$("#ask-notif").addEventListener("click", async () => {
+  if (!("Notification" in window)) return;
+  if (Notification.permission === "default") await Notification.requestPermission();
+  renderNotifBtn(); scheduleLocal();
+  if (Notification.permission === "denied") {
+    toast("Clique sur le cadenas à gauche de l'adresse, puis Notifications : Autoriser, et recharge la page");
+    return;
+  }
+  if (Notification.permission === "granted") {
+    const ok = await notify("Demain", "Les notifications marchent sur cet appareil.");
+    if (ok) setTimeout(() => toast("Rien vu ? Vérifie les notifications de Windows pour Chrome ou Edge, et le mode Ne pas déranger"), 1500);
+  }
+});
 $("#ntfy-topic").addEventListener("change", e => {
   const v = e.target.value.trim().replace(/[^-_A-Za-z0-9]/g, "");
   e.target.value = v;

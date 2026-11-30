@@ -125,6 +125,31 @@
       <input type="checkbox" class="toggle" id="evening-on" aria-label="Activer le bilan du soir">
     </label>
 
+    <h2>Mes appareils</h2>
+    <div id="cloud">
+      <div id="cloud-off">
+        <p class="help">Pour retrouver les mêmes tâches et les mêmes rappels sur ton iPhone et tous tes PC. Il faut une clé GitHub gratuite, à créer une seule fois.</p>
+        <div class="line">
+          <a class="txt strong" href="https://github.com/settings/tokens/new?scopes=gist&amp;description=Demain%20synchro" target="_blank" rel="noopener">Créer ma clé sur GitHub ↗</a>
+        </div>
+        <form class="line add-sec" id="cloud-form" autocomplete="off">
+          <input class="in-line" name="token" type="password" placeholder="Colle ta clé ici (ghp_…)" spellcheck="false" autocapitalize="off" aria-label="Clé GitHub">
+          <button type="submit" class="txt strong">Connecter</button>
+        </form>
+      </div>
+      <div id="cloud-on" hidden>
+        <p class="help" id="cloud-status" role="status"></p>
+        <p class="help">Sur un autre appareil : copie le lien ci-dessous, envoie-le-toi (mail, message) et ouvre-le là-bas. Garde ce lien pour toi, il donne accès à tes tâches.</p>
+        <div class="line">
+          <button type="button" class="txt strong" id="cloud-link">Copier le lien pour un autre appareil</button>
+        </div>
+        <div class="line">
+          <button type="button" class="txt strong" id="cloud-now">Synchroniser maintenant</button>
+          <button type="button" class="txt danger" id="cloud-off-btn">Déconnecter</button>
+        </div>
+      </div>
+    </div>
+
     <h2>Notifications</h2>
     <label class="field">
       <span>Sujet ntfy <small>(rappels même appli fermée)</small></span>

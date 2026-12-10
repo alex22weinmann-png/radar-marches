@@ -155,3 +155,19 @@ h1{margin:0;font-size:clamp(34px,8.5vw,52px);font-weight:700;letter-spacing:-.03
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 .help.hot{color:var(--hot)}
 a.txt{text-decoration:none}
+
+/* Calendrier */
+.cal{margin-top:26px}
+.cal-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}
+.cal-head strong{font-size:17px;font-weight:600;text-transform:capitalize}
+.cal-head .txt{font-size:24px;line-height:1;padding:4px 12px}
+.cal-grid{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;text-align:center}
+.cal-grid .wd{font-size:12px;font-weight:600;color:var(--muted);padding:4px 0}
+.day{position:relative;aspect-ratio:1;max-height:52px;border-radius:10px;font-size:15px;font-weight:500;font-variant-numeric:tabular-nums}
+@media (hover:hover){.day:not([aria-current]):not(:disabled):hover{background:var(--line)}}
+.day:disabled{color:var(--line);cursor:default}
+.day.near{color:var(--muted)}
+.day.busy::after{content:"";position:absolute;left:50%;bottom:6px;width:5px;height:5px;margin-left:-2.5px;border-radius:50%;background:var(--hot)}
+.day[aria-current="date"]{background:var(--ink);color:var(--paper)}
+.day[aria-current="date"].busy::after{background:var(--paper)}
+#add-sec:empty{display:none}

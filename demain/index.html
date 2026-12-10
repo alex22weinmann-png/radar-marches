@@ -25,6 +25,7 @@
     <nav class="days" id="days" aria-label="Jour">
       <button type="button" data-day="today">Aujourd'hui</button>
       <button type="button" data-day="tomorrow">Demain</button>
+      <button type="button" data-day="cal">Calendrier</button>
     </nav>
     <button type="button" class="txt" id="open-settings">Réglages</button>
   </header>
@@ -37,6 +38,8 @@
     </div>
     <div class="bar" aria-hidden="true"><i id="bar"></i></div>
   </section>
+
+  <section class="cal" id="cal" hidden aria-label="Calendrier"></section>
 
   <nav class="filters" id="filters" aria-label="Sections"></nav>
 
@@ -51,6 +54,7 @@
         <button type="button" data-v="1">Important</button>
         <button type="button" data-v="2">Urgent</button>
       </div>
+      <div class="pick" id="add-sec" aria-label="Section"></div>
       <label class="add-time">Rappel <input type="time" id="add-time" aria-label="Heure du rappel"></label>
       <button type="submit" class="go">Ajouter</button>
     </div>

@@ -52,6 +52,8 @@ function load() {
 const state = load();
 let tab = null;
 let filter = null;  // id de section affichée, ou null pour tout
+let calSel = ymd(dayOffset(2));  // jour choisi dans le calendrier (après-demain ou plus tard)
+let calMonth = calSel.slice(0, 7);
 
 // Chaque élément (tâche, section, récap, réglages) porte l'heure de sa dernière modification :
 // à la synchronisation, la version la plus récente gagne, élément par élément.
@@ -145,6 +147,8 @@ async function ntfyDelete(n) {
 // programment le même rappel, le second remplace le premier chez ntfy, il n'y a donc jamais de doublon.
 async function ntfyPlan(holder, baseId, msg) {
   const topic = state.settings.ntfyTopic;
+  // shortcut: ntfy refuse les envois prévus à plus de 3 jours ; le rappel est programmé à une synchro ultérieure, il faut donc ouvrir l'appli dans les 3 jours avant.
+  if (msg && msg.when > Date.now() + 70 * 3600000) msg = null;
   const key = topic && msg ? [topic, msg.when, msg.title, msg.message, msg.priority].join("|") : "";
   if ((holder.ntfy ? holder.ntfy.key : "") === key && !holder.ntfyPending) return;
   const seq = baseId.replace(/[^-_A-Za-z0-9]/g, "").slice(0, 64);
@@ -366,20 +370,26 @@ const check = () => {
 };
 
 function render() {
-  const isT = tab === "tomorrow";
+  const isT = tab === "tomorrow", isCal = tab === "cal";
   const t0 = today();
+  if (isCal && calSel <= tomorrow()) calSel = ymd(dayOffset(2));
+  const viewDate = isCal ? calSel : isT ? tomorrow() : t0;
   document.querySelectorAll("#days button").forEach(b => b.setAttribute("aria-current", b.dataset.day === tab));
-  $("#date").textContent = (isT ? dayOffset(1) : dayOffset(0)).toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" });
+  $("#date").textContent = new Date(viewDate + "T12:00").toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" });
+  renderCal();
+  if (!addInput.value.trim()) addSec = filter;  // une tâche ajoutée sous un filtre va dans cette section
+  renderAddSec();
 
   if (filter && !section(filter)) filter = null;
   const inFilter = x => !filter || x.section === filter;
-  const all = state.tasks.filter(x => isT ? x.date === tomorrow() : (x.date === t0 || (x.date < t0 && !x.done)));
+  const all = state.tasks.filter(x => tab !== "today" ? x.date === viewDate : (x.date === t0 || (x.date < t0 && !x.done)));
   const shown = all.filter(inFilter);
   const doneN = all.filter(x => x.done).length;
 
   const allDone = all.length && doneN === all.length;
-  $("#title").textContent = (isT ? "Demain" : "Aujourd'hui") + (allDone ? ", c'est fait." : ", je dois");
-  document.title = isT ? "Demain" : "Aujourd'hui";
+  const name = isCal ? "Ce jour-là" : isT ? "Demain" : "Aujourd'hui";
+  $("#title").textContent = name + (allDone ? ", c'est fait." : ", je dois");
+  document.title = isCal ? "Calendrier" : isT ? "Demain" : "Aujourd'hui";
   const score = $("#score");
   score.replaceChildren();
   if (all.length) score.append(h("b", {}, doneN), "/" + all.length);
@@ -408,8 +418,9 @@ function render() {
   main.replaceChildren();
   if (!shown.length) {
     main.append(h("div", { class: "empty" },
-      h("b", {}, isT ? "Rien de prévu pour demain." : "Rien pour aujourd'hui."),
-      isT ? "Note ici tout ce que tu dois faire demain." : "Prépare ta journée la veille, dans l'onglet Demain."));
+      h("b", {}, isCal ? "Rien de prévu ce jour-là." : isT ? "Rien de prévu pour demain." : "Rien pour aujourd'hui."),
+      isCal ? "Ajoute ici ce que tu dois faire ce jour-là. La veille, la tâche passera dans Demain."
+        : isT ? "Note ici tout ce que tu dois faire demain." : "Prépare ta journée la veille, dans l'onglet Demain."));
     return;
   }
   const late = shown.filter(x => !x.done && x.date < t0).sort(byPriority);
@@ -426,6 +437,34 @@ function render() {
     main.append(h("p", { class: "group-title" }, `Fait · ${done.length}`));
     done.forEach(t => main.append(row(t, ++n)));
   }
+}
+
+// Grille du mois : aujourd'hui et demain renvoient à leur onglet, les jours passés sont grisés.
+function renderCal() {
+  const box = $("#cal");
+  box.hidden = tab !== "cal";
+  if (box.hidden) return;
+  const [y, m] = calMonth.split("-").map(Number);
+  const first = new Date(y, m - 1, 1, 12);
+  const shift = mo => { const d = new Date(y, m - 1 + mo, 1, 12); calMonth = ymd(d).slice(0, 7); render(); };
+  const busy = new Set(state.tasks.filter(x => !x.done).map(x => x.date));
+  const t0 = today(), t1 = tomorrow();
+  const cells = [];
+  for (let i = 0; i < (first.getDay() + 6) % 7; i++) cells.push(h("span"));
+  for (let d = 1; d <= new Date(y, m, 0).getDate(); d++) {
+    const date = `${calMonth}-${pad(d)}`;
+    const go = date === t0 ? "today" : date === t1 ? "tomorrow" : null;
+    cells.push(h("button", { type: "button", class: "day" + (busy.has(date) ? " busy" : "") + (go ? " near" : ""),
+      "aria-current": date === calSel ? "date" : null, disabled: date < t0,
+      "aria-label": new Date(date + "T12:00").toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" }) + (busy.has(date) ? ", tâches prévues" : ""),
+      onclick: () => { if (go) tab = go; else calSel = date; filter = null; render(); } }, d));
+  }
+  box.replaceChildren(
+    h("div", { class: "cal-head" },
+      h("button", { type: "button", class: "txt", "aria-label": "Mois précédent", disabled: calMonth <= t0.slice(0, 7), onclick: () => shift(-1) }, "‹"),
+      h("strong", {}, first.toLocaleDateString("fr-FR", { month: "long", year: "numeric" })),
+      h("button", { type: "button", class: "txt", "aria-label": "Mois suivant", onclick: () => shift(1) }, "›")),
+    h("div", { class: "cal-grid" }, ["L", "M", "M", "J", "V", "S", "D"].map(x => h("span", { class: "wd" }, x)), cells));
 }
 
 function row(t, n) {
@@ -463,19 +502,26 @@ function toggle(t, el) {
 }
 
 /* ---------- Ajout ---------- */
-let addPrio = 0;
+let addPrio = 0, addSec = null;
+function renderAddSec() {
+  const box = $("#add-sec");
+  box.hidden = !state.sections.length;
+  box.replaceChildren(
+    h("button", { type: "button", "aria-pressed": !addSec, onclick: () => { addSec = null; renderAddSec(); addInput.focus(); } }, "Sans section"),
+    ...state.sections.map(s => h("button", { type: "button", "aria-pressed": addSec === s.id, onclick: () => { addSec = s.id; renderAddSec(); addInput.focus(); } }, s.name)));
+}
 const pick = (sel, v) => document.querySelectorAll(sel + " button").forEach(b => b.setAttribute("aria-pressed", b.dataset.v === String(v)));
 const addForm = $("#add");
 const addInput = $("#add-input");
-function resetAdd() { addInput.value = ""; addPrio = 0; pick("#add-prio", 0); $("#add-time").value = ""; addForm.classList.remove("open"); }
+function resetAdd() { addInput.value = ""; addPrio = 0; addSec = filter; renderAddSec(); pick("#add-prio", 0); $("#add-time").value = ""; addForm.classList.remove("open"); }
 addInput.addEventListener("input", () => addForm.classList.toggle("open", addInput.value.trim() !== ""));
 $("#add-prio").addEventListener("click", e => { const b = e.target.closest("button"); if (b) { addPrio = +b.dataset.v; pick("#add-prio", addPrio); addInput.focus(); } });
 addForm.addEventListener("submit", e => {
   e.preventDefault();
   const title = addInput.value.trim();
   if (!title) { addInput.focus(); return; }
-  const t = { id: uid(), created: Date.now(), done: false, title, note: "", priority: addPrio, section: filter,
-    date: tab === "tomorrow" ? tomorrow() : today(), remind: $("#add-time").value || null };
+  const t = { id: uid(), created: Date.now(), done: false, title, note: "", priority: addPrio, section: section(addSec) ? addSec : null,
+    date: tab === "cal" ? calSel : tab === "tomorrow" ? tomorrow() : today(), remind: $("#add-time").value || null };
   state.tasks.push(t);
   resetAdd();
   addInput.focus();
